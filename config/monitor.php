@@ -85,7 +85,10 @@ return [
     |--------------------------------------------------------------------------
     | "timeout" is the HTTP timeout in seconds. When "queue" is not false the
     | payload is pushed onto the given queue connection instead of being sent
-    | synchronously, so reporting never blocks the request.
+    | synchronously, so reporting does not wait on the network. When the queue
+    | cannot take the report (a database queue while the database is down), it
+    | is sent synchronously instead, and can then wait up to "timeout" seconds
+    | if Quiet Guard does not answer.
     */
     'timeout' => (int) env('MONITOR_TIMEOUT', 3),
 

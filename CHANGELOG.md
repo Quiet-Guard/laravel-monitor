@@ -2,7 +2,7 @@
 
 All notable changes to `quiet-guard/laravel-monitor`.
 
-## v0.10.1 (unreleased)
+## v0.10.1
 
 Requires the core as `^0.10.1` (its `Cut::plain()`).
 

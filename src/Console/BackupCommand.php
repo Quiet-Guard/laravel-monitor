@@ -268,6 +268,7 @@ class BackupCommand extends Command
         $out = fopen($target, 'wb');
         $short = false;
         $failed = null;
+        $thrown = null;
 
         try {
             foreach ($processes as $process) {
@@ -296,8 +297,19 @@ class BackupCommand extends Command
                     break;
                 }
             }
+        } catch (Throwable $e) {
+            // Killed by a signal (the OOM killer) or past its timeout, run()
+            // throws: the partial file is the customer's database in clear,
+            // in a shared temporary directory, and it stayed there.
+            $thrown = $e;
         } finally {
             $closed = fclose($out);
+        }
+
+        if ($thrown !== null) {
+            @unlink($target);
+
+            throw $thrown;
         }
 
         if ($failed !== null) {

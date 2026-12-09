@@ -21,6 +21,16 @@ class Monitor
     private const SKIPPED_TTL_SECONDS = 86_400;
 
     /**
+     * The window when the cache is down: until when each exception is held,
+     * by dedupe key. The Monitor is a singleton, so this lasts a worker's
+     * life, or one web request. An instance property rather than a static:
+     * the same lifetime, and no state leaking from one test to the next.
+     *
+     * @var array<string, int>
+     */
+    private array $heldWithoutCache = [];
+
+    /**
      * @param  array<string, mixed>  $config
      */
     public function __construct(
@@ -65,13 +75,29 @@ class Monitor
                     $job->onConnection($queue);
                 }
 
-                // Dispatcher::class, not the 'bus' alias: no such alias exists,
-                // so make('bus') raised a BindingResolutionException that report()'s
-                // own catch swallowed, and a queued report was silently dropped.
-                // LogCollector already resolves it this way.
-                $this->app->make(Dispatcher::class)->dispatch($job);
+                // On the sync connection the job runs inside dispatch(), and
+                // what it throws is the send itself failing: sending again
+                // would double every refusal and every timeout, in the
+                // customer's request.
+                $connection = is_string($queue) ? $queue : (string) $this->app['config']->get('queue.default');
+                $ranInline = $this->app['config']->get("queue.connections.{$connection}.driver") === 'sync';
 
-                return;
+                try {
+                    // Dispatcher::class, not the 'bus' alias: no such alias exists,
+                    // so make('bus') raised a BindingResolutionException that report()'s
+                    // own catch swallowed, and a queued report was silently dropped.
+                    // LogCollector already resolves it this way.
+                    $this->app->make(Dispatcher::class)->dispatch($job);
+
+                    return;
+                } catch (Throwable) {
+                    // A queue on the database is down exactly when the database
+                    // is: that outage is the report most worth sending, so it
+                    // goes inline below.
+                    if ($ranInline) {
+                        return;
+                    }
+                }
             }
 
             $this->transport->send($payload);
@@ -89,8 +115,11 @@ class Monitor
      *
      * Null means hold this one back; otherwise the number of occurrences held
      * back since the last report. The window lives in the application's cache,
-     * so it holds across requests and workers; a cache that fails reads as
-     * "send it", losing a report being the worse of the two failures.
+     * so it holds across requests and workers, scoped by project key and
+     * environment: staging and production often share one Redis, and
+     * staging's report used to hold production's back. A cache that fails
+     * falls back on this instance's memory (heldWithoutCache): the first
+     * occurrence is always sent, the repeats are held, their count is lost.
      */
     private function skippedSinceLastReport(Throwable $e): ?int
     {
@@ -100,9 +129,13 @@ class Monitor
             return 0;
         }
 
+        // The same eight characters of the key's sha1 as AutomaticHeartbeats, never the key.
+        $key = 'quiet-guard:dedupe:'.substr(sha1((string) ($this->config['key'] ?? '')), 0, 8)
+            .':'.$this->app->environment()
+            .':'.sha1($e::class.'|'.$e->getFile().'|'.$e->getLine());
+
         try {
             $cache = $this->app->make(Cache::class);
-            $key = 'quiet-guard:dedupe:'.sha1($e::class.'|'.$e->getFile().'|'.$e->getLine());
 
             if ($cache->add($key, true, $window)) {
                 return (int) $cache->pull($key.':skipped', 0);
@@ -115,6 +148,23 @@ class Monitor
 
             return null;
         } catch (Throwable) {
+            // A cache outage usually comes with a database outage, which is
+            // when an exception thrown in a loop would otherwise send one
+            // report per pass and burn the month's quota.
+            $now = time();
+
+            if (($this->heldWithoutCache[$key] ?? 0) > $now) {
+                return null;
+            }
+
+            // shortcut: a bound, not an eviction policy; a process that meets a
+            // thousand distinct exceptions during one cache outage starts over.
+            if (count($this->heldWithoutCache) >= 1000) {
+                $this->heldWithoutCache = [];
+            }
+
+            $this->heldWithoutCache[$key] = $now + $window;
+
             return 0;
         }
     }

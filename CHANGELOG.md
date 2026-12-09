@@ -2,6 +2,20 @@
 
 All notable changes to `quiet-guard/laravel-monitor`.
 
+## v0.10.1 (unreleased)
+
+Requires the core as `^0.10.1` (its `Cut::plain()`).
+
+### Fixed
+
+- A byte that is not UTF-8 (a binary SQL binding, a Latin-1 string) no longer loses the report, the queued job or the whole batch of log lines: it is sent as U+FFFD.
+- An exception raised during a file upload is reported again when `MONITOR_QUEUE` is on: the uploaded file was put in the queued job, which could not be serialised.
+- A report no longer asks the guard to resolve the user: when the database is down, that query threw and the report of the outage was lost. A user the request had already resolved, as the `auth` middleware does, is still named.
+- When the queue cannot take a report (a database queue during a database outage), it is sent inline instead of being dropped. Not on the `sync` connection, where the job has already tried to send.
+- When the cache is down, the same exception from the same place is still sent once per window, held in the process's memory (a worker for its life, a web request for its own length); it used to be sent on every occurrence. The count held back during the outage is not kept.
+- The deduplication window is kept per project key and environment, so staging no longer holds production's report back on a shared cache.
+- `monitor:backup --database` deletes the partial dump when `mysqldump` or `pg_dump` is killed or times out; it used to stay in clear in the temporary directory.
+
 ## v0.10.0
 
 Requires the core as `^0.10.0` (its `SqlNormalizer`), and a server that knows `POST /api/v1/performance`.

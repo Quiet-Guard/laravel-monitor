@@ -70,7 +70,12 @@ class Transport
         // jeton à cheval sur la coupe, donc la coupe d'avant est molle, sur
         // un blanc, et un contexte que le serveur remplacera de toute façon
         // n'est pas analysé en entier.
-        $payload = Cut::before($payload);
+        // Et d'abord Cut::plain : un octet hors UTF-8 (une liaison SQL
+        // binaire) faisait échouer l'encodage JSON, donc le rapport, le job
+        // ou le lot de cinq cents lignes de log partait entier ou pas du
+        // tout, sans un mot ; un UploadedFile du corps de la requête rendait
+        // le job impossible à sérialiser. Le masquage lit ensuite de l'UTF-8.
+        $payload = Cut::before(Cut::plain($payload));
 
         return Cut::payload($this->redactor?->redactAll($payload) ?? $payload);
     }

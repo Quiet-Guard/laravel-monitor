@@ -2,6 +2,7 @@
 
 namespace QuietGuard\LaravelMonitor\Support;
 
+use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
@@ -122,8 +123,18 @@ class PayloadBuilder
             'body' => $request->except(['password', 'password_confirmation']),
         ]);
 
-        if ($user = $request->user()) {
-            $context['user'] = ['id' => $user->getAuthIdentifier()];
+        // Only a user the request has already resolved (the auth middleware
+        // does). Asking the guard to resolve one queries the database, and
+        // when the database is what went down, the report of the outage
+        // threw while being built and was lost.
+        try {
+            $guard = $this->app->make(AuthFactory::class)->guard();
+
+            if ($guard->hasUser() && ($user = $guard->user()) !== null) {
+                $context['user'] = ['id' => $user->getAuthIdentifier()];
+            }
+        } catch (Throwable) {
+            // No user rather than no report.
         }
 
         return $context;

@@ -10,6 +10,7 @@ All notable changes to `quiet-guard/laravel-monitor`.
 - `monitor:backup --exclude-table` on MySQL and MariaDB puts the triggers after the rows. They were created first, so restoring fired them on every row: doubled lines in the tables they write to, and excluded tables filled again.
 - A SQLite path that holds no database file is refused, `:memory:` included.
 - Log lines are sent inline when the queue cannot take them (a database queue during a database outage), as exceptions have been since v0.10.1. A whole batch used to be dropped.
+- `monitor:backup` stops before dumping anything when the server says the team cannot store a new backup (plan without backups, payment outstanding).
 
 ### Security
 

@@ -128,6 +128,11 @@ class RestoreCommand extends Command
         $output = $this->option('output')
             ?: base_path('restored-'.($id ?? pathinfo((string) $downloaded, PATHINFO_FILENAME)).'.out');
 
+        // The umask only rules files we create.
+        if (is_file($output)) {
+            @chmod($output, 0600);
+        }
+
         try {
             $cipher->decryptFile($blob, $output, $key['public_key'], $secret);
         } catch (Throwable $e) {

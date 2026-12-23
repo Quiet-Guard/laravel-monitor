@@ -128,21 +128,24 @@ class RestoreCommand extends Command
         $output = $this->option('output')
             ?: base_path('restored-'.($id ?? pathinfo((string) $downloaded, PATHINFO_FILENAME)).'.out');
 
-        // The umask only rules files we create. A file we cannot close belongs to
-        // another account, which would read the backup in clear.
-        if (is_file($output) && ! @chmod($output, 0600)) {
-            if ($temporary !== null) {
-                @unlink($temporary);
-            }
-
-            $this->error("{$output} already exists and belongs to another account. Nothing was decrypted; choose another --output.");
-
-            return self::FAILURE;
-        }
+        // Into a new file, private from its first byte, then in place of the old
+        // one: a file already there may belong to another account or be held open
+        // by one, and a failed decryption leaves it as it was. A device such as
+        // /dev/stdout is written to directly.
+        $target = realpath($output) ?: $output;
+        $written = file_exists($target) && ! is_file($target) ? $target : $target.'.'.bin2hex(random_bytes(8)).'.part';
 
         try {
-            $cipher->decryptFile($blob, $output, $key['public_key'], $secret);
+            $cipher->decryptFile($blob, $written, $key['public_key'], $secret);
+
+            if ($written !== $target && ! rename($written, $target)) {
+                throw new \RuntimeException("cannot write {$target}");
+            }
         } catch (Throwable $e) {
+            if ($written !== $target) {
+                @unlink($written);
+            }
+
             $this->error('Decryption failed: '.$e->getMessage());
 
             return self::FAILURE;

@@ -19,6 +19,18 @@ class RestoreCommand extends Command
 
     public function handle(Transport $transport, BackupCipher $cipher): int
     {
+        // The restored file is the backup in clear: for this account alone.
+        $umask = umask(0077);
+
+        try {
+            return $this->restore($transport, $cipher);
+        } finally {
+            umask($umask);
+        }
+    }
+
+    private function restore(Transport $transport, BackupCipher $cipher): int
+    {
         $id = $this->argument('id');
         $downloaded = $this->option('file');
 

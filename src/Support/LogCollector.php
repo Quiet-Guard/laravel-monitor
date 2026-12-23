@@ -130,9 +130,24 @@ class LogCollector
                     $job->onConnection($queue);
                 }
 
-                $this->app->make(Dispatcher::class)->dispatch($job);
+                // On the sync connection the job runs inside dispatch(): what
+                // it throws is the send itself failing, and sending again
+                // would double it. Same rule as Monitor::report().
+                $connection = is_string($queue) ? $queue : (string) $this->app['config']->get('queue.default');
+                $ranInline = $this->app['config']->get("queue.connections.{$connection}.driver") === 'sync';
 
-                return;
+                try {
+                    $this->app->make(Dispatcher::class)->dispatch($job);
+
+                    return;
+                } catch (Throwable $e) {
+                    // A queue on the database is down exactly when the
+                    // database is, and these lines are what explains it: they
+                    // left the buffer already, so they go inline below.
+                    if ($ranInline) {
+                        throw $e;
+                    }
+                }
             }
 
             $this->transport->sendLogs($batch);

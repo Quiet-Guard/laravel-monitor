@@ -2,6 +2,19 @@
 
 All notable changes to `quiet-guard/laravel-monitor`.
 
+## v0.10.2 (unreleased)
+
+### Fixed
+
+- `monitor:backup --database` on a SQLite database in WAL mode loses no row any more. The file was copied without its `-wal` journal, so every row not yet checkpointed was missing from the backup, sometimes all of them, while the command said "uploaded". SQLite writes the copy itself now (`VACUUM INTO`, SQLite 3.27 or newer). Take a new backup after updating.
+- `monitor:backup --exclude-table` on MySQL and MariaDB puts the triggers after the rows. They were created first, so restoring fired them on every row: doubled lines in the tables they write to, and excluded tables filled again.
+- A SQLite path that holds no database file is refused, `:memory:` included.
+- Log lines are sent inline when the queue cannot take them (a database queue during a database outage), as exceptions have been since v0.10.1. A whole batch used to be dropped.
+
+### Security
+
+- The files `monitor:backup` and `monitor:restore` write, the dump in clear among them, are readable by the account running the command only (mode 600). They followed the machine's default, usually readable by every account. A script that reads the restored file under another account needs its permissions changed.
+
 ## v0.10.1
 
 Requires the core as `^0.10.1` (its `Cut::plain()`).

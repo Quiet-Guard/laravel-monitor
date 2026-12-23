@@ -23,6 +23,19 @@ class BackupCommand extends Command
 
     public function handle(Transport $transport, BackupCipher $cipher): int
     {
+        // The dump is the customer's database in clear, in a directory every
+        // account of the machine can list.
+        $umask = umask(0077);
+
+        try {
+            return $this->backUp($transport, $cipher);
+        } finally {
+            umask($umask);
+        }
+    }
+
+    private function backUp(Transport $transport, BackupCipher $cipher): int
+    {
         if (! (config('monitor.enabled') ?? false)) {
             $this->warn('Quiet Guard is disabled (MONITOR_ENABLED=false).');
 
@@ -226,18 +239,22 @@ class BackupCommand extends Command
         $target = $this->tempFile('sql');
 
         if (($db['driver'] ?? null) === 'sqlite') {
-            // copy() returns false rather than throwing, and a backup that
-            // silently did not happen is the one failure this command may not
-            // have. (Known limit, worth stating: in WAL mode the -wal sidecar
-            // is not copied, so a very recent commit can be missing. VACUUM
-            // INTO would fix that and is the next step here.)
-            if (! copy($db['database'], $target)) {
+            // PDO would create a missing file, and open ":memory:" as a new
+            // empty database: either would be backed up as if it were the
+            // customer's.
+            if (! is_file((string) $db['database'])) {
                 @unlink($target);
 
-                throw new \RuntimeException("Could not copy the sqlite database at {$db['database']}.");
+                throw new \RuntimeException("No SQLite database file at {$db['database']}.");
             }
 
             try {
+                // Never a file copy: in WAL mode the rows not yet checkpointed
+                // live in the -wal file beside it, and the copy lost them all.
+                $pdo = new \PDO('sqlite:'.$db['database'], options: [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION, \PDO::ATTR_TIMEOUT => 60]);
+                $pdo->exec('vacuum into '.$pdo->quote($target));
+                $pdo = null;
+
                 $this->emptySqliteTables($target, $this->excludedTables());
             } catch (Throwable $e) {
                 @unlink($target);
@@ -373,16 +390,16 @@ class BackupCommand extends Command
     }
 
     /**
-     * One mysqldump, or two when some tables keep their structure only.
+     * One mysqldump, or three when some tables keep their structure only.
      *
      * mysqldump has no flag for "schema of this table, no rows": --ignore-table
-     * drops both. Hence the two passes, the same ones the hand-written backup
-     * scripts this option replaces were doing: the structure of EVERY table,
-     * then the rows of every table but the excluded ones. Each pass takes its
-     * own consistent snapshot; the schema does not move during a backup, so
-     * only the second one's consistency matters. Triggers come with the
-     * structure and are skipped in the second pass, or a restore would create
-     * them twice.
+     * drops both. Hence the passes: the structure of EVERY table, the rows of
+     * every table but the excluded ones, then the triggers. Triggers come last,
+     * where a plain dump puts them too: created with the structure, they fired
+     * on every row the restore put back, doubling what they write and filling
+     * the excluded tables. Each pass takes its own consistent snapshot; the
+     * schema does not move during a backup, so only the second one's
+     * consistency matters.
      *
      * @param  array<string, mixed>  $db
      * @param  list<string>  $excluded
@@ -395,12 +412,13 @@ class BackupCommand extends Command
         }
 
         return [
-            $this->mysqldump($db, ['--no-data']),
+            $this->mysqldump($db, ['--no-data', '--skip-triggers']),
             $this->mysqldump($db, [
                 '--no-create-info',
                 '--skip-triggers',
                 ...array_map(static fn (string $table): string => '--ignore-table='.$db['database'].'.'.$table, $excluded),
             ]),
+            $this->mysqldump($db, ['--no-data', '--no-create-info', '--triggers']),
         ];
     }
 

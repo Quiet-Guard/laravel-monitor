@@ -78,8 +78,8 @@ class BackupCommand extends Command
         }
 
         // The key stays readable without the plan, to restore. An older server says nothing here.
-        if (($key['uploads_allowed'] ?? true) === false) {
-            $this->error('This team cannot store new backups: its plan does not include them, or a payment is outstanding. Existing backups can still be restored.');
+        if (is_string($key['uploads_refused'] ?? null)) {
+            $this->error('Nothing was backed up: '.$key['uploads_refused']);
 
             return self::FAILURE;
         }

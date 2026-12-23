@@ -2,7 +2,9 @@
 
 All notable changes to `quiet-guard/laravel-monitor`.
 
-## v0.10.2 (unreleased)
+## v0.10.2
+
+Requires the core as `^0.10.2`.
 
 ### Fixed
 

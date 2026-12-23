@@ -128,9 +128,16 @@ class RestoreCommand extends Command
         $output = $this->option('output')
             ?: base_path('restored-'.($id ?? pathinfo((string) $downloaded, PATHINFO_FILENAME)).'.out');
 
-        // The umask only rules files we create.
-        if (is_file($output)) {
-            @chmod($output, 0600);
+        // The umask only rules files we create. A file we cannot close belongs to
+        // another account, which would read the backup in clear.
+        if (is_file($output) && ! @chmod($output, 0600)) {
+            if ($temporary !== null) {
+                @unlink($temporary);
+            }
+
+            $this->error("{$output} already exists and belongs to another account. Nothing was decrypted; choose another --output.");
+
+            return self::FAILURE;
         }
 
         try {
